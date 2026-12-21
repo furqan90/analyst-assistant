@@ -34,6 +34,48 @@ class Section:
     item: str
     title: str
     text: str
+    url: str | None = None  # set when the text came from somewhere other than the main document (an EX-13)
+
+
+# Section titles as standalone heading lines, for 10-Ks laid out as annual reports (Citi, GE, Honeywell...):
+# the body uses titles like "RISK FACTORS" and the Item numbers only appear in a cross-reference index.
+_APOS = "['\u2019]?"
+TITLE_PATTERNS: list[tuple[str | None, str]] = [
+    ("1", r"business(?: overview)?"),
+    ("1A", r"risk factors"),
+    ("1B", r"unresolved staff comments"),
+    ("1C", r"cybersecurity(?: risk management(?: and strategy)?)?"),
+    ("2", r"properties"),
+    ("3", r"legal proceedings"),
+    ("4", r"mine safety disclosures"),
+    ("5", rf"market for (?:the )?registrant{_APOS}s? common equity.*"),
+    ("7", rf"management{_APOS}s discussion and analysis(?: of financial condition and results of operations)?"),
+    ("7A", r"quantitative and qualitative disclosures? about market risks?"),
+    ("8", r"(?:consolidated )?financial statements(?: and supplementary data)?"),
+    ("9A", r"controls and procedures"),
+    ("9B", r"other information"),
+    ("10", r"directors, executive officers and corporate governance"),
+    ("11", r"executive compensation"),
+    ("15", r"exhibits(?:,| and) financial statement schedules"),
+    # Common annual-report sections that are not Items, so a section doesn't run on through them
+    (None, r"forward[- ]looking statements"),
+    (None, r"(?:report of )?independent registered public accounting firm.*"),
+    (None, rf"management{_APOS}s (?:annual )?report on internal control.*"),
+    (None, r"notes to (?:the )?consolidated financial statements"),
+    (None, r"supervision and regulation"),
+    (None, r"glossary(?: of terms)?"),
+    (None, r"form 10-k cross[- ]reference index"),
+    (None, r"signatures"),
+    (None, r"exhibit index"),
+]
+# Optional "1A." / "Item 1A." prefix, then the title, alone on its line (no page numbers after it)
+TITLE_RE = re.compile(
+    r"^[^\S\n]*(?:item[^\S\n]*)?(?:\d{1,2}[A-C]?[.:]?[^\S\n]*)?(?:"
+    + "|".join(f"(?P<t{i}>{pat})" for i, (_, pat) in enumerate(TITLE_PATTERNS))
+    + r")[^\S\n]*[.:]?[^\S\n]*$",
+    re.I | re.M,
+)
+MIN_GOOD_SECTION = 2000  # a 10-K whose Item 1A and Item 7 are both shorter than this didn't split properly
 
 
 def html_to_text(html: str) -> str:
@@ -52,22 +94,77 @@ def html_to_text(html: str) -> str:
     return text.strip()
 
 
+def _longest_spans(marks: list[tuple[str | None, int]], text_len: int) -> dict[str, tuple[int, int]]:
+    """marks: (key, start) in document order. Runs of the same key collapse into one span (repeated page
+    headers); each span ends at the next different key; per key the longest span wins (beats the TOC)."""
+    spans: list[tuple[str | None, int]] = []
+    for key, start in marks:
+        if not spans or spans[-1][0] != key:
+            spans.append((key, start))
+    best: dict[str, tuple[int, int]] = {}
+    for (key, start), nxt in zip(spans, spans[1:] + [None]):
+        if key is None:
+            continue
+        end = nxt[1] if nxt else text_len
+        if key not in best or end - start > best[key][1] - best[key][0]:
+            best[key] = (start, end)
+    return best
+
+
+def split_by_titles(text: str) -> list[Section]:
+    """Fallback for annual-report layouts: split on standalone section titles, mapped to Items."""
+    marks = []
+    for m in TITLE_RE.finditer(text):
+        idx = next(int(name[1:]) for name, value in m.groupdict().items() if value is not None)
+        marks.append((TITLE_PATTERNS[idx][0], m.start()))
+    sections = []
+    for key, (start, end) in sorted(_longest_spans(marks, len(text)).items(), key=lambda kv: kv[1][0]):
+        body = text[start:end].strip()
+        if len(body) >= 200:
+            sections.append(Section(item=key, title=TENK_TITLES.get(key, ""), text=body))
+    return sections
+
+
+def is_well_split(sections: list[Section]) -> bool:
+    return any(s.item in ("1A", "7") and len(s.text) >= MIN_GOOD_SECTION for s in sections)
+
+
+def merge_sections(primary: list[Section], extra: list[Section]) -> list[Section]:
+    """Per Item, keep the longer text."""
+    by_item = {s.item: s for s in primary}
+    for s in extra:
+        if s.item not in by_item or len(s.text) > len(by_item[s.item].text):
+            by_item[s.item] = s
+    return list(by_item.values())
+
+
+def split_tenk(text: str) -> list[Section]:
+    """Item headings first; if they don't yield a real Item 1A or 7, add what the section titles give."""
+    sections = split_items(text, "10-K")
+    if not is_well_split(sections):
+        sections = merge_sections(sections, split_by_titles(text))
+    return sections
+
+
+INCORPORATED_RE = re.compile(r"incorporated (?:herein )?by reference|can be found|annual report to (?:share|stock)holders",
+                             re.I)
+
+
+def needs_exhibit_13(sections: list[Section]) -> bool:
+    """The 10-K points to its Annual Report exhibit instead of carrying Item 1A / 7 itself."""
+    if is_well_split(sections):
+        return False
+    short = [s for s in sections if s.item in ("1A", "7")]
+    return not short or any(INCORPORATED_RE.search(s.text) for s in short)
+
+
 def split_items(text: str, form: str) -> list[Section]:
     """Split on Item headings. A heading's first match is usually the table of contents, so for each
     Item keep the longest span between its heading and the next different Item's heading.
 
     Consecutive headings of the same Item are one span: some filers (Microsoft) repeat "PART I / Item 1A" at the
     top of every page, and each page must continue the section rather than start a new one."""
-    spans: list[tuple[str, int]] = []  # (item, start), with runs of the same item collapsed
-    for m in ITEM_RE.finditer(text):
-        key = m.group(1).upper()
-        if not spans or spans[-1][0] != key:
-            spans.append((key, m.start()))
-    best: dict[str, tuple[int, int]] = {}
-    for (key, start), nxt in zip(spans, spans[1:] + [None]):
-        end = nxt[1] if nxt else len(text)
-        if key not in best or end - start > best[key][1] - best[key][0]:
-            best[key] = (start, end)
+    best = _longest_spans([(m.group(1).upper(), m.start()) for m in ITEM_RE.finditer(text)], len(text))
     sections = []
     for key, (start, end) in sorted(best.items(), key=lambda kv: kv[1][0]):
         body = text[start:end].strip()

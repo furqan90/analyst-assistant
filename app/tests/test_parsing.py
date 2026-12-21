@@ -89,3 +89,59 @@ def test_page_footers_with_pipes_are_removed():
     text = html_to_text(html)
     assert "PART I | Item 1A" not in text and "More risk." in text
     assert "Item 1A. Risk Factors" in text
+
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+def test_annual_report_layout_falls_back_to_section_titles():
+    """GE / Honeywell / McDonald's: titled sections, Item numbers only in a cross-reference index at the end."""
+    from analyst.items import split_tenk
+
+    sections = {s.item: s for s in split_tenk(html_to_text((FIX / "annual_report_layout_10k.html").read_text()))}
+    assert all(f"Risk paragraph {i}:" in sections["1A"].text for i in range(8))
+    assert "Continued risk text after a running page header" in sections["1A"].text
+    assert "LEGAL PROCEEDINGS" not in sections["1A"].text
+    assert "MD&A paragraph 5" in sections["7"].text and "Risk paragraph" not in sections["7"].text
+    assert "shareholder suits" in sections["3"].text
+    assert sections["1A"].title == "Risk Factors"
+
+
+def test_incorporated_by_reference_reads_exhibit_13():
+    from analyst.edgar import Filing, find_exhibit_url
+    from analyst.ingest import filing_sections
+
+    url = find_exhibit_url((FIX / "filing_index.html").read_text(), "EX-13")
+    assert url == "https://www.sec.gov/Archives/edgar/data/72971/000007297126000010/wfc-1231x2025xex13.htm"
+
+    class FakeEdgar:
+        def exhibit(self, filing, doc_type):
+            assert doc_type == "EX-13"
+            return url, (FIX / "annual_report_ex13.html").read_text()
+
+    filing = Filing(72971, "WFC", "Wells Fargo", "10-K", "0000072971-26-000010", "2026-02-20", "2025-12-31",
+                    "wfc-20251231.htm")
+    sections = {s.item: s for s in filing_sections(FakeEdgar(), filing, (FIX / "incorporated_by_reference_10k.html").read_text())}
+    assert "Risk paragraph 7:" in sections["1A"].text and sections["1A"].url == url
+    docs = filing_docs(filing, None, {"1A", "7"}, list(sections.values()))
+    assert {d["url"] for d in docs if d["item"] == "1A"} == {url}
+
+
+def test_well_split_10k_does_not_fetch_exhibits():
+    from analyst.ingest import filing_sections
+
+    class NoEdgar:
+        def exhibit(self, *a):
+            raise AssertionError("should not fetch EX-13")
+
+    filing = Filing(123, "CTSO", "Contoso", "10-K", "0000000123-25-000001", "2025-08-01", "", "c.htm")
+    html = "<p>Item 1A. Risk Factors</p><p>" + "Real risk text. " * 200 + "</p><p>Item 2. Properties</p><p>" + "x " * 150 + "</p>"
+    assert [s.item for s in filing_sections(NoEdgar(), filing, html)][0] == "1A"
+
+
+def test_seed_cik_override(tmp_path):
+    from analyst.ingest import read_seed
+
+    p = tmp_path / "seed.csv"
+    p.write_text("ticker,sector,cik\nXOM,Energy,34088\nMSFT,Technology,\n")
+    assert read_seed(str(p)) == {"XOM": 34088, "MSFT": None}

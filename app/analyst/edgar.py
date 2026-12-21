@@ -17,6 +17,7 @@ import httpx
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{doc}"
+INDEX_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{accession}-index.htm"
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,30 @@ class EdgarClient:
 
     def document(self, filing: Filing) -> str:
         return self._get(filing.url).decode("utf-8", errors="replace")
+
+    def exhibit(self, filing: Filing, doc_type: str = "EX-13") -> tuple[str, str] | None:
+        """(url, html) of the filing's first exhibit of this type, e.g. the Annual Report (EX-13), or None."""
+        acc = filing.accession.replace("-", "")
+        index_html = self._get(INDEX_URL.format(cik=filing.cik, acc=acc, accession=filing.accession))
+        url = find_exhibit_url(index_html.decode("utf-8", errors="replace"), doc_type)
+        return (url, self._get(url).decode("utf-8", errors="replace")) if url else None
+
+
+def find_exhibit_url(index_html: str, doc_type: str) -> str | None:
+    """Read a filing's -index.htm 'Document Format Files' table and return the first document of `doc_type`."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(index_html, "lxml")
+    for row in soup.select("table.tableFile tr"):
+        cells = row.find_all("td")
+        if len(cells) < 4:
+            continue
+        link = cells[2].find("a")
+        if link and cells[3].get_text(strip=True).upper().startswith(doc_type.upper()):
+            href = link.get("href", "").replace("/ix?doc=", "")
+            if href.lower().endswith((".htm", ".html", ".txt")):
+                return "https://www.sec.gov" + href if href.startswith("/") else href
+    return None
 
 
 def pick_filings(filings: list[Filing], eightk_days: int, eightk_max: int, today: dt.date | None = None) -> list[Filing]:

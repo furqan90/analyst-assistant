@@ -14,20 +14,43 @@ from .chunking import chunk_text
 from .config import settings
 from .edgar import EdgarClient, Filing, pick_filings
 from .embeddings import get_embedder
-from .items import html_to_text, split_items
+from .items import html_to_text, merge_sections, needs_exhibit_13, split_by_titles, split_items, split_tenk
 from .store import bulk_index, client, ensure_index
 
 log = logging.getLogger("analyst.ingest")
 
 
-def read_seed(path: str) -> list[str]:
+def read_seed(path: str) -> dict[str, int | None]:
+    """Ticker -> CIK override (None = look it up in EDGAR's ticker list)."""
     with open(path, newline="") as f:
-        return [row["ticker"].strip().upper() for row in csv.DictReader(f) if row.get("ticker", "").strip()]
+        return {row["ticker"].strip().upper(): (int(row["cik"]) if (row.get("cik") or "").strip() else None)
+                for row in csv.DictReader(f) if (row.get("ticker") or "").strip()}
 
 
-def filing_docs(filing: Filing, html: str, tenk_items: set[str]) -> list[dict]:
+def filing_sections(edgar: EdgarClient, filing: Filing, html: str) -> list:
+    """Split a filing into Items. For a 10-K laid out as an annual report, fall back to section titles; if it
+    incorporates Item 1A / 7 by reference, read them from the Annual Report exhibit (EX-13)."""
+    text = html_to_text(html)
+    if filing.form != "10-K":
+        return split_items(text, filing.form)
+    sections = split_tenk(text)
+    if needs_exhibit_13(sections):
+        found = edgar.exhibit(filing, "EX-13")
+        if found:
+            url, ex_html = found
+            ex_sections = split_by_titles(html_to_text(ex_html))
+            for sec in ex_sections:
+                sec.url = url
+            log.info("%s %s: using Annual Report exhibit for %s", filing.ticker, filing.accession,
+                     [s.item for s in ex_sections])
+            sections = merge_sections(sections, ex_sections)
+    return sections
+
+
+def filing_docs(filing: Filing, html: str | None, tenk_items: set[str], sections: list | None = None) -> list[dict]:
     """One OpenSearch document per chunk, without embeddings yet."""
-    sections = split_items(html_to_text(html), filing.form)
+    if sections is None:
+        sections = split_tenk(html_to_text(html)) if filing.form == "10-K" else split_items(html_to_text(html), filing.form)
     if filing.form == "10-K":
         sections = [s for s in sections if s.item in tenk_items]
     docs = []
@@ -47,7 +70,7 @@ def filing_docs(filing: Filing, html: str, tenk_items: set[str]) -> list[dict]:
                 "item": section.item,
                 "item_title": section.title,
                 "chunk_no": n,
-                "url": filing.url,
+                "url": section.url or filing.url,
                 "text": chunk,
             })
     return docs
@@ -60,7 +83,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     s = settings()
-    tickers = args.tickers or read_seed(s.seed_file)
+    seed = read_seed(s.seed_file)
+    tickers = [t.upper() for t in args.tickers] if args.tickers else list(seed)
     edgar = EdgarClient(s.sec_user_agent, s.cache_dir)
     embedder = get_embedder()
     os_client = client()
@@ -70,15 +94,16 @@ def main(argv: list[str] | None = None) -> int:
     known = edgar.ticker_map()
     total, failed = 0, []
     for ticker in tickers:
-        if ticker not in known:
-            log.warning("%s: not in EDGAR's ticker list, skipped", ticker)
+        cik = seed.get(ticker) or (known[ticker][0] if ticker in known else None)
+        if cik is None:
+            log.warning("%s: not in EDGAR's ticker list and no CIK in the seed file, skipped", ticker)
             failed.append(ticker)
             continue
-        cik, _ = known[ticker]
         try:
             chosen = pick_filings(edgar.filings(cik, ticker, {"10-K", "8-K"}), s.eightk_days, s.eightk_max)
             for filing in chosen:
-                docs = filing_docs(filing, edgar.document(filing), tenk_items)
+                sections = filing_sections(edgar, filing, edgar.document(filing))
+                docs = filing_docs(filing, None, tenk_items, sections)
                 if not docs:
                     log.warning("%s %s %s: no Items found", ticker, filing.form, filing.accession)
                     continue
