@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     # OpenAI
     openai_api_key: str = ""
-    openai_model: str = "gpt-5-mini"
+    openai_model: str = "gpt-6-luna"
     embedding_model: str = "text-embedding-3-small"
     embedding_dims: int = 1536
     # "openai" for real use; "hash" is an offline stand-in for tests (no meaning, just stable vectors)
