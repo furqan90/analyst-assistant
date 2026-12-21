@@ -22,6 +22,8 @@ TENK_TITLES = {
 # "Item 1A." / "ITEM 7 -" / "Item 2.02" at the start of a line
 # [^\S\n] = any whitespace but a line break, Unicode spaces included (thin \u2009, en \u2002, no-break \u00a0...)
 ITEM_RE = re.compile(r"^[^\S\n]*item[^\S\n]+(\d{1,2}(?:\.\d{2})?[A-Ca-c]?)[^\S\n]*[.:\-\u2013\u2014]?", re.I | re.M)
+# Page footers such as "2025 FORM 10-K 23" (GE)
+FORM_FOOTER_RE = re.compile(r"^[ \t]*(?:\d{4}[ \t]+)?FORM[ \t]+10-K[ \t]+\d{1,3}[ \t]*$\n?", re.M)
 # Running page headers/footers such as "15 | PART I | Item 1A" or "PART II | Item 7 | 42"
 PAGE_FURNITURE_RE = re.compile(
     r"^[ \t]*(?:\d{1,3}[ \t]*\|[ \t]*)?PART[ \t]+[IVX]+(?:[ \t]*\|[ \t]*Item[ \t]+\w+)?(?:[ \t]*\|[ \t]*\d{1,3})?[ \t]*$\n?",
@@ -75,6 +77,14 @@ TITLE_RE = re.compile(
     + r")[^\S\n]*[.:]?[^\S\n]*$",
     re.I | re.M,
 )
+# Run-in headings (GE): an upper-case title ending in a full stop, at the start of a paragraph that continues on
+# the same line, e.g. "RISK FACTORS. The following discussion..." or "MANAGEMENT'S DISCUSSION ... (MD&A). The ..."
+RUNIN_RE = re.compile(
+    r"^[^\S\n]*(?:"
+    + "|".join(f"(?P<t{i}>{pat})" for i, (_, pat) in enumerate(TITLE_PATTERNS))
+    + r")(?:[^\S\n]*\([A-Z&]{2,8}\))?\.[^\S\n]+(?=\S)",
+    re.I | re.M,
+)
 MIN_GOOD_SECTION = 2000  # a 10-K whose Item 1A and Item 7 are both shorter than this didn't split properly
 
 
@@ -90,6 +100,7 @@ def html_to_text(html: str) -> str:
     text = UNICODE_SPACES.sub(" ", text)
     text = re.sub(r"[ \t]+", " ", text)
     text = PAGE_FURNITURE_RE.sub(lambda m: "" if "|" in m.group(0) else m.group(0), text)
+    text = FORM_FOOTER_RE.sub("", text)
     text = re.sub(r"\n\s*\n+", "\n\n", text)
     return text.strip()
 
@@ -117,6 +128,12 @@ def split_by_titles(text: str) -> list[Section]:
     for m in TITLE_RE.finditer(text):
         idx = next(int(name[1:]) for name, value in m.groupdict().items() if value is not None)
         marks.append((TITLE_PATTERNS[idx][0], m.start()))
+    for m in RUNIN_RE.finditer(text):
+        title = m.group(0)
+        if any(c.isalpha() for c in title) and title.upper() == title:  # upper case only, so no ordinary sentence
+            idx = next(int(name[1:]) for name, value in m.groupdict().items() if value is not None)
+            marks.append((TITLE_PATTERNS[idx][0], m.start()))
+    marks.sort(key=lambda km: km[1])
     sections = []
     for key, (start, end) in sorted(_longest_spans(marks, len(text)).items(), key=lambda kv: kv[1][0]):
         body = text[start:end].strip()

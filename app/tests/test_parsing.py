@@ -145,3 +145,17 @@ def test_seed_cik_override(tmp_path):
     p = tmp_path / "seed.csv"
     p.write_text("ticker,sector,cik\nXOM,Energy,34088\nMSFT,Technology,\n")
     assert read_seed(str(p)) == {"XOM": 34088, "MSFT": None}
+
+
+def test_runin_upper_case_headings():
+    """GE: 'RISK FACTORS. The following discussion...' starts a section mid-line; footers '2025 FORM 10-K 23'."""
+    from analyst.items import split_tenk
+
+    text = html_to_text((FIX / "runin_headings_10k.html").read_text())
+    assert "FORM 10-K 23" not in text
+    sections = {s.item: s for s in split_tenk(text)}
+    assert all(f"Risk paragraph {i}:" in sections["1A"].text for i in range(8))
+    assert "continued after footer" in sections["1A"].text
+    assert "Risk paragraph" not in sections["1C"].text
+    assert "MD&A paragraph 5" in sections["7"].text
+    assert "Note 23" in sections["3"].text and "sentence case" in sections["3"].text
