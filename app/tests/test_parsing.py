@@ -234,3 +234,15 @@ def test_item_7_stub_quoted_title_used_in_ex13():
         "The information required is incorporated by reference from \u201cFinancial Review\u201d in the 2025 Annual Report to Shareholders.",
         "Financial Review")
     assert "Revenue grew." in sections["7"].text and sections["7"].url == url
+
+
+def test_wrapped_title_heading_is_found():
+    from analyst.items import split_by_titles
+    text = ("CONTENTS\nMANAGEMENT\u2019S DISCUSSION AND ANALYSIS \nOF FINANCIAL CONDITION AND RESULTS OF OPERATIONS8\n"
+            "RISK FACTORS49\nSUSTAINABILITY62\n\n"
+            "MANAGEMENT\u2019S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION \nAND RESULTS OF OPERATIONS\n\n"
+            "EXECUTIVE SUMMARY\n\n" + "Citi demonstrated progress. " * 300 + "\n\nRISK FACTORS\n\n" + "Risk. " * 400
+            + "\n\nSUSTAINABILITY\n\n" + "Climate. " * 300)
+    secs = {s.item: s for s in split_by_titles(text)}
+    assert "Citi demonstrated progress." in secs["7"].text and "Risk. " not in secs["7"].text
+    assert "Climate." not in secs["1A"].text

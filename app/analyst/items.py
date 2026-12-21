@@ -74,9 +74,17 @@ TITLE_PATTERNS: list[tuple[str | None, str]] = [
     (None, r"exhibit index"),
 ]
 # Optional "1A." / "Item 1A." prefix, then the title, alone on its line (no page numbers after it)
+# A space inside a title may also be a line break: long headings wrap ("...OF FINANCIAL CONDITION \nAND RESULTS...").
+_WRAP = r"(?:[^\S\n]+\n?|\n)[^\S\n]*"
+
+
+def _wrapping(pat: str) -> str:
+    return re.sub(r"(?<!\[-) (?!\])", lambda _: _WRAP, pat)  # not inside "[- ]"
+
+
 TITLE_RE = re.compile(
     r"^[^\S\n]*(?:item[^\S\n]*)?(?:\d{1,2}[A-C]?[.:]?[^\S\n]*)?(?:"
-    + "|".join(f"(?P<t{i}>{pat})" for i, (_, pat) in enumerate(TITLE_PATTERNS))
+    + "|".join(f"(?P<t{i}>{_wrapping(pat)})" for i, (_, pat) in enumerate(TITLE_PATTERNS))
     + r")[^\S\n]*[.:]?[^\S\n]*$",
     re.I | re.M,
 )
@@ -84,7 +92,7 @@ TITLE_RE = re.compile(
 # the same line, e.g. "RISK FACTORS. The following discussion..." or "MANAGEMENT'S DISCUSSION ... (MD&A). The ..."
 RUNIN_RE = re.compile(
     r"^[^\S\n]*(?:"
-    + "|".join(f"(?P<t{i}>{pat})" for i, (_, pat) in enumerate(TITLE_PATTERNS))
+    + "|".join(f"(?P<t{i}>{_wrapping(pat)})" for i, (_, pat) in enumerate(TITLE_PATTERNS))
     + r")(?:[^\S\n]*\([A-Z&]{2,8}\))?\.[^\S\n]+(?=\S)",
     re.I | re.M,
 )
