@@ -51,7 +51,7 @@ TITLE_PATTERNS: list[tuple[str | None, str]] = [
     ("3", r"legal proceedings"),
     ("4", r"mine safety disclosures"),
     ("5", rf"market for (?:the )?registrant{_APOS}s? common equity.*"),
-    ("7", rf"management{_APOS}s discussion and analysis(?: of financial condition and results of operations)?"),
+    ("7", rf"management(?:{_APOS}s)? discussion(?: and analysis)?(?: of financial condition and results of operations)?"),
     ("7A", r"quantitative and qualitative disclosures? about market risks?"),
     ("8", r"(?:consolidated )?financial statements(?: and supplementary data)?"),
     ("9A", r"controls and procedures"),
@@ -68,6 +68,9 @@ TITLE_PATTERNS: list[tuple[str | None, str]] = [
     (None, r"glossary(?: of terms)?"),
     (None, r"form 10-k cross[- ]reference index"),
     (None, r"signatures"),
+    (None, r"sustainability(?: and esg)?"),
+    (None, r"managing global risk"),
+    (None, r"human capital(?: resources)?(?: and management)?"),
     (None, r"exhibit index"),
 ]
 # Optional "1A." / "Item 1A." prefix, then the title, alone on its line (no page numbers after it)
@@ -122,9 +125,19 @@ def _longest_spans(marks: list[tuple[str | None, int]], text_len: int) -> dict[s
     return best
 
 
-def split_by_titles(text: str) -> list[Section]:
-    """Fallback for annual-report layouts: split on standalone section titles, mapped to Items."""
+def _title_line_re(title: str) -> re.Pattern:
+    """A heading line for a specific title, e.g. one a stub Item points to ('under \u201cFinancial Review\u201d')."""
+    pat = re.escape(title.strip(" .")).replace("\\ ", r"\s+").replace("'", "['\u2019]").replace("\u2019", "['\u2019]")
+    return re.compile(r"^[^\S\n]*(?:item[^\S\n]*\d{1,2}[A-C]?[.:]?[^\S\n]*)?" + pat + r"(?:[^\S\n]*\([A-Z&]{2,8}\))?[^\S\n]*[.:]?[^\S\n]*$",
+                      re.I | re.M)
+
+
+def split_by_titles(text: str, extra: list[tuple[str, str]] = ()) -> list[Section]:
+    """Fallback for annual-report layouts: split on standalone section titles, mapped to Items.
+    `extra`: (item, title) pairs for titles a filing names itself, such as Wells Fargo's 'Financial Review'."""
     marks = []
+    for item, title in extra:
+        marks.extend((item, m.start()) for m in _title_line_re(title).finditer(text))
     for m in TITLE_RE.finditer(text):
         idx = next(int(name[1:]) for name, value in m.groupdict().items() if value is not None)
         marks.append((TITLE_PATTERNS[idx][0], m.start()))
@@ -163,16 +176,38 @@ def split_tenk(text: str) -> list[Section]:
     return sections
 
 
-INCORPORATED_RE = re.compile(r"incorporated (?:herein )?by reference|can be found|annual report to (?:share|stock)holders",
-                             re.I)
+INCORPORATED_RE = re.compile(r"incorporated (?:herein )?by reference|can be found|annual report to (?:share|stock)holders|"
+                             r"reference is made to|refer to (?:pages|the section)", re.I)
+ANNUAL_REPORT_RE = re.compile(r"annual report", re.I)
+QUOTED_RE = re.compile(r"[\u201c\"]([^\u201d\"]{4,120}?)[.,]?[\u201d\"]")
+KEY_ITEMS = ("1A", "7")
+
+
+def stub_items(sections: list[Section]) -> dict[str, str | None]:
+    """Key Items (1A, 7) that are missing or too short to be the real section. Value: the section title the
+    stub points to, if it quotes one ('...under \u201cFinancial Review\u201d'), else None."""
+    by_item = {s.item: s for s in sections}
+    out: dict[str, str | None] = {}
+    for item in KEY_ITEMS:
+        sec = by_item.get(item)
+        if sec is None:
+            out[item] = None
+        elif len(sec.text) < MIN_GOOD_SECTION:
+            quoted = QUOTED_RE.search(sec.text) if INCORPORATED_RE.search(sec.text) else None
+            out[item] = quoted.group(1).strip() if quoted else None
+    return out
 
 
 def needs_exhibit_13(sections: list[Section]) -> bool:
-    """The 10-K points to its Annual Report exhibit instead of carrying Item 1A / 7 itself."""
+    """A key Item is still missing, or is a stub that points to the Annual Report."""
+    by_item = {s.item: s for s in sections}
+    stubs = stub_items(sections)
+    if any(item in by_item and ANNUAL_REPORT_RE.search(by_item[item].text) for item in stubs):
+        return True  # e.g. IBM: 1A is fine, but Item 7 says "Refer to pages 6 through 38 of IBM's Annual Report"
     if is_well_split(sections):
         return False
-    short = [s for s in sections if s.item in ("1A", "7")]
-    return not short or any(INCORPORATED_RE.search(s.text) for s in short)
+    present = [by_item[i] for i in KEY_ITEMS if i in by_item]
+    return not present or any(INCORPORATED_RE.search(s.text) for s in present)
 
 
 def split_items(text: str, form: str) -> list[Section]:
@@ -181,12 +216,15 @@ def split_items(text: str, form: str) -> list[Section]:
 
     Consecutive headings of the same Item are one span: some filers (Microsoft) repeat "PART I / Item 1A" at the
     top of every page, and each page must continue the section rather than start a new one."""
-    best = _longest_spans([(m.group(1).upper(), m.start()) for m in ITEM_RE.finditer(text)], len(text))
+    marks = [(m.group(1).upper(), m.start()) for m in ITEM_RE.finditer(text)]
+    if form.startswith("10-K"):
+        marks = [(k, pos) for k, pos in marks if k in TENK_TITLES]  # "Item 60" in a cross-reference is not an Item
+    best = _longest_spans(marks, len(text))
     sections = []
     for key, (start, end) in sorted(best.items(), key=lambda kv: kv[1][0]):
         body = text[start:end].strip()
-        if len(body) < 200:  # a table-of-contents line, or "Item 4. Not applicable."
-            continue
+        if len(body) < 200 and not (key in KEY_ITEMS and INCORPORATED_RE.search(body)):
+            continue  # a table-of-contents line, or "Item 4. Not applicable." (but keep a stub that says where 1A/7 is)
         title = TENK_TITLES.get(key, "") if form.startswith("10-K") else ""
         if not title:
             first_line = body.split("\n", 1)[0]

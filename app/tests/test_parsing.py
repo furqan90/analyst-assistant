@@ -159,3 +159,78 @@ def test_runin_upper_case_headings():
     assert "Risk paragraph" not in sections["1C"].text
     assert "MD&A paragraph 5" in sections["7"].text
     assert "Note 23" in sections["3"].text and "sentence case" in sections["3"].text
+
+
+def _p(*paras):
+    return "".join(f"<p>{x}</p>" for x in paras)
+
+
+def test_annual_report_titles_stop_at_sustainability_and_risk_management():
+    from analyst.items import split_by_titles
+    text = html_to_text(_p("RISK FACTORS", "Citi risk text. " * 300, "SUSTAINABILITY", "Climate text. " * 300,
+                           "HUMAN CAPITAL RESOURCES AND MANAGEMENT", "People text. " * 300,
+                           "MANAGING GLOBAL RISK", "Risk management text. " * 300))
+    risk = {s.item: s for s in split_by_titles(text)}["1A"].text
+    assert "Citi risk text." in risk and "Climate text." not in risk and "Risk management text." not in risk
+
+
+def test_item_numbers_not_in_10k_are_ignored():
+    from analyst.items import split_tenk
+    text = html_to_text(_p("Item 1A. Risk Factors", "Risk text. " * 300, "Item 60 of the cross reference", "y " * 2000,
+                           "Item 2. Properties", "z " * 100))
+    items = [s.item for s in split_tenk(text)]
+    assert "60" not in items and "1A" in items
+
+
+XOM_STUB = ("Reference is made to the section entitled \u201cManagement\u2019s Discussion and Analysis of Financial "
+            "Condition and Results of Operations\u201d in the Financial Section of this report.")
+
+
+def test_stub_item_7_found_in_same_document():
+    from analyst.ingest import filing_sections
+
+    class NoEdgar:
+        def exhibit(self, *a):
+            raise AssertionError("should not fetch EX-13")
+
+    filing = Filing(34088, "XOM", "Exxon Mobil", "10-K", "0000034088-26-000001", "2026-02-20", "", "xom.htm")
+    html = _p("Item 1A. Risk Factors", "Oil risk. " * 300, "Item 7. Management\u2019s Discussion and Analysis", XOM_STUB,
+              "Item 8. Financial Statements", "See Financial Section.", "Item 16. Form 10-K Summary", "None.",
+              "FINANCIAL SECTION", "MANAGEMENT\u2019S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION AND RESULTS OF OPERATIONS",
+              "Upstream earnings rose. " * 300, "Report of Independent Registered Public Accounting Firm", "Audit text. " * 200)
+    md_a = {s.item: s for s in filing_sections(NoEdgar(), filing, html)}["7"].text
+    assert "Upstream earnings rose." in md_a and "Audit text." not in md_a
+
+
+def _ex13_case(stub, ex13_heading):
+    from analyst.ingest import filing_sections
+    url = "https://www.sec.gov/Archives/edgar/data/1/x/ex13.htm"
+    calls = []
+
+    class FakeEdgar:
+        def exhibit(self, filing, doc_type):
+            calls.append(doc_type)
+            return url, _p(ex13_heading, "Revenue grew. " * 300, "Report of Independent Registered Public Accounting Firm",
+                           "Audit text. " * 200)
+
+    filing = Filing(1, "TST", "Test", "10-K", "0000000001-26-000001", "2026-02-20", "", "t.htm")
+    html = _p("Item 1A. Risk Factors", "Real risk. " * 300, "Item 7. Management\u2019s Discussion and Analysis", stub,
+              "Item 8. Financial Statements", "See annual report.")
+    sections = {s.item: s for s in filing_sections(FakeEdgar(), filing, html)}
+    return calls, sections, url
+
+
+def test_item_7_stub_fetches_ex13_even_when_1a_is_fine():
+    calls, sections, url = _ex13_case(
+        "Refer to pages 6 through 38 of IBM\u2019s 2025 Annual Report to Stockholders, which are incorporated herein by reference.",
+        "Management Discussion")
+    assert calls == ["EX-13"]
+    assert "Revenue grew." in sections["7"].text and sections["7"].url == url
+    assert "Audit text." not in sections["7"].text and "Real risk." in sections["1A"].text
+
+
+def test_item_7_stub_quoted_title_used_in_ex13():
+    calls, sections, url = _ex13_case(
+        "The information required is incorporated by reference from \u201cFinancial Review\u201d in the 2025 Annual Report to Shareholders.",
+        "Financial Review")
+    assert "Revenue grew." in sections["7"].text and sections["7"].url == url

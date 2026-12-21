@@ -14,7 +14,8 @@ from .chunking import chunk_text
 from .config import settings
 from .edgar import EdgarClient, Filing, pick_filings
 from .embeddings import get_embedder
-from .items import html_to_text, merge_sections, needs_exhibit_13, split_by_titles, split_items, split_tenk
+from .items import (html_to_text, merge_sections, needs_exhibit_13, split_by_titles, split_items, split_tenk,
+                    stub_items)
 from .store import bulk_index, client, ensure_index
 
 log = logging.getLogger("analyst.ingest")
@@ -34,11 +35,20 @@ def filing_sections(edgar: EdgarClient, filing: Filing, html: str) -> list:
     if filing.form != "10-K":
         return split_items(text, filing.form)
     sections = split_tenk(text)
+    stubs = stub_items(sections)
+    if not stubs:
+        return sections
+    # 1. A stub Item may point to a section elsewhere in the same document ("...in the Financial Section of this
+    #    report"): look for the standard titles, and any title the stub quotes.
+    extra = [(item, title) for item, title in stubs.items() if title]
+    same_doc = [s for s in split_by_titles(text, extra) if s.item in stubs]
+    sections = merge_sections(sections, same_doc)
+    # 2. Still missing, or pointing to the Annual Report: read the Annual Report exhibit (EX-13).
     if needs_exhibit_13(sections):
         found = edgar.exhibit(filing, "EX-13")
         if found:
             url, ex_html = found
-            ex_sections = split_by_titles(html_to_text(ex_html))
+            ex_sections = split_by_titles(html_to_text(ex_html), extra)
             for sec in ex_sections:
                 sec.url = url
             log.info("%s %s: using Annual Report exhibit for %s", filing.ticker, filing.accession,
