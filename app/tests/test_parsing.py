@@ -246,3 +246,14 @@ def test_wrapped_title_heading_is_found():
     secs = {s.item: s for s in split_by_titles(text)}
     assert "Citi demonstrated progress." in secs["7"].text and "Risk. " not in secs["7"].text
     assert "Climate." not in secs["1A"].text
+
+
+def test_subsection_titles_between_running_headers_do_not_end_section():
+    from analyst.items import split_by_titles
+    page = "Management Discussion\n\n" + "Revenue detail. " * 250 + "\n\n"
+    text = (page * 3 + "Human Capital\n\nPeople text.\n\n" + page + "OTHER INFORMATION\n\nLooking Forward text.\n\n" + page * 2
+            + "Report of Independent Registered Public Accounting Firm\n\n" + "Audit text. " * 300)
+    secs = {s.item: s for s in split_by_titles(text)}
+    md_a = secs["7"].text
+    assert "People text." in md_a and "Looking Forward text." in md_a and "Audit text." not in md_a
+    assert "9B" not in secs

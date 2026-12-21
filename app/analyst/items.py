@@ -140,6 +140,23 @@ def _title_line_re(title: str) -> re.Pattern:
                       re.I | re.M)
 
 
+SUBSECTION_GAP = 8000  # about two pages
+
+
+def _drop_subsection_marks(marks: list[tuple[str | None, int]]) -> list[tuple[str | None, int]]:
+    """Annual reports repeat a section's title as a running page header ("Management Discussion" on every IBM page).
+    A different title that the same header follows within a page or two is a subsection inside that section
+    (IBM's MD&A has "Human Capital" and "Other Information" subsections), not where the section ends."""
+    keep = []
+    for i, (key, pos) in enumerate(marks):
+        prev = keep[-1][0] if keep else None
+        nxt = marks[i + 1] if i + 1 < len(marks) else None
+        if prev is not None and key != prev and nxt and nxt[0] == prev and nxt[1] - pos <= SUBSECTION_GAP:
+            continue
+        keep.append((key, pos))
+    return keep
+
+
 def split_by_titles(text: str, extra: list[tuple[str, str]] = ()) -> list[Section]:
     """Fallback for annual-report layouts: split on standalone section titles, mapped to Items.
     `extra`: (item, title) pairs for titles a filing names itself, such as Wells Fargo's 'Financial Review'."""
@@ -155,6 +172,7 @@ def split_by_titles(text: str, extra: list[tuple[str, str]] = ()) -> list[Sectio
             idx = next(int(name[1:]) for name, value in m.groupdict().items() if value is not None)
             marks.append((TITLE_PATTERNS[idx][0], m.start()))
     marks.sort(key=lambda km: km[1])
+    marks = _drop_subsection_marks(marks)
     sections = []
     for key, (start, end) in sorted(_longest_spans(marks, len(text)).items(), key=lambda kv: kv[1][0]):
         body = text[start:end].strip()
