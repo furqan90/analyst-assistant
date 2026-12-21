@@ -1,0 +1,51 @@
+ticker,sector
+AAPL,Technology
+MSFT,Technology
+GOOGL,Technology
+AMZN,Consumer
+META,Technology
+NVDA,Technology
+INTC,Technology
+AMD,Technology
+QCOM,Technology
+CSCO,Technology
+ORCL,Technology
+IBM,Technology
+JPM,Financials
+BAC,Financials
+C,Financials
+WFC,Financials
+GS,Financials
+MS,Financials
+BLK,Financials
+AIG,Financials
+MET,Financials
+BRK-B,Financials
+XOM,Energy
+CVX,Energy
+JNJ,Health Care
+PFE,Health Care
+MRK,Health Care
+ABBV,Health Care
+UNH,Health Care
+CVS,Health Care
+KO,Consumer
+PEP,Consumer
+PG,Consumer
+WMT,Consumer
+HD,Consumer
+MCD,Consumer
+NKE,Consumer
+DIS,Communications
+CMCSA,Communications
+T,Communications
+VZ,Communications
+GE,Industrials
+BA,Industrials
+CAT,Industrials
+MMM,Industrials
+HON,Industrials
+UPS,Industrials
+F,Automotive
+GM,Automotive
+TSLA,Automotive

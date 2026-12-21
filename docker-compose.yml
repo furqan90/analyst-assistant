@@ -1,0 +1,62 @@
+# Analyst assistant, step 1: OpenSearch + EDGAR filings + a search-only agent.
+# Start:   docker compose up -d
+# Ingest:  docker compose run --rm ingest
+# Ask:     docker compose run --rm agent ask "What cyber risks does Microsoft disclose?"
+name: analyst-assistant
+
+x-app: &app
+  build: ./app
+  env_file: .env
+  environment:
+    OPENSEARCH_URL: https://opensearch:9200
+  depends_on:
+    opensearch:
+      condition: service_healthy
+
+services:
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${OPENSEARCH_PASSWORD}
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sk -u admin:$${OPENSEARCH_INITIAL_ADMIN_PASSWORD} https://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:3.10.1
+    profiles: ["dashboards"]
+    environment:
+      OPENSEARCH_HOSTS: '["https://opensearch:9200"]'
+    ports:
+      - "127.0.0.1:5601:5601"
+    depends_on:
+      opensearch:
+        condition: service_healthy
+
+  agent:
+    <<: *app
+    command: ["uvicorn", "analyst.server:app", "--host", "0.0.0.0", "--port", "8040"]
+    ports:
+      - "127.0.0.1:8040:8040"
+
+  ingest:
+    <<: *app
+    profiles: ["tools"]
+    command: ["python", "-m", "analyst.ingest"]
+    volumes:
+      - ./seed:/seed:ro
+      - edgar_cache:/cache
+
+volumes:
+  opensearch_data:
+  edgar_cache:

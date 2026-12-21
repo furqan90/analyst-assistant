@@ -1,0 +1,17 @@
+# Sends traces to the agentic-observability-platform.
+# Use: docker compose -f docker-compose.yml -f compose.observability.yml up -d
+# OBS_NETWORK is the platform's Docker network (docker network ls), e.g. docker-compose_default.
+services:
+  agent:
+    networks: [default, obs]
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  ingest:
+    networks: [default, obs]
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+networks:
+  obs:
+    external: true
+    name: ${OBS_NETWORK:-docker-compose_default}

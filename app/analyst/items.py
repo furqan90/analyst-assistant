@@ -1,0 +1,68 @@
+"""Turn a filing's HTML into text and split it into Items (10-K: Item 1A, Item 7; 8-K: Item 2.02...)."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from bs4 import BeautifulSoup
+
+TENK_TITLES = {
+    "1": "Business", "1A": "Risk Factors", "1B": "Unresolved Staff Comments", "1C": "Cybersecurity",
+    "2": "Properties", "3": "Legal Proceedings", "4": "Mine Safety Disclosures",
+    "5": "Market for Registrant's Common Equity", "6": "[Reserved]",
+    "7": "Management's Discussion and Analysis", "7A": "Quantitative and Qualitative Disclosures About Market Risk",
+    "8": "Financial Statements and Supplementary Data", "9": "Changes in and Disagreements with Accountants",
+    "9A": "Controls and Procedures", "9B": "Other Information", "9C": "Disclosure Regarding Foreign Jurisdictions",
+    "10": "Directors, Executive Officers and Corporate Governance", "11": "Executive Compensation",
+    "12": "Security Ownership", "13": "Certain Relationships and Related Transactions",
+    "14": "Principal Accountant Fees and Services", "15": "Exhibits and Financial Statement Schedules",
+    "16": "Form 10-K Summary",
+}
+
+# "Item 1A." / "ITEM 7 -" / "Item 2.02" at the start of a line
+ITEM_RE = re.compile(r"^[ \t]*item[ \t\u00a0]+(\d{1,2}(?:\.\d{2})?[A-Ca-c]?)[ \t\u00a0]*[.:\-\u2013\u2014]?", re.I | re.M)
+
+
+@dataclass
+class Section:
+    item: str
+    title: str
+    text: str
+
+
+def html_to_text(html: str) -> str:
+    soup = BeautifulSoup(html, "lxml")
+    for tag in soup(["script", "style"]):
+        tag.decompose()
+    for tag in soup.find_all(style=re.compile(r"display:\s*none", re.I)):
+        tag.decompose()  # inline XBRL header data
+    for tag in soup.find_all(["p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"]):
+        tag.insert_after("\n")
+    text = soup.get_text()
+    text = text.replace("\u00a0", " ")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
+
+
+def split_items(text: str, form: str) -> list[Section]:
+    """Split on Item headings. A heading's first match is usually the table of contents, so for each
+    Item keep the longest span between its heading and the next one."""
+    matches = list(ITEM_RE.finditer(text))
+    best: dict[str, tuple[int, int]] = {}
+    for m, nxt in zip(matches, matches[1:] + [None]):
+        key = m.group(1).upper()
+        start, end = m.start(), (nxt.start() if nxt else len(text))
+        if key not in best or end - start > best[key][1] - best[key][0]:
+            best[key] = (start, end)
+    sections = []
+    for key, (start, end) in sorted(best.items(), key=lambda kv: kv[1][0]):
+        body = text[start:end].strip()
+        if len(body) < 200:  # a table-of-contents line, or "Item 4. Not applicable."
+            continue
+        title = TENK_TITLES.get(key, "") if form.startswith("10-K") else ""
+        if not title:
+            first_line = body.split("\n", 1)[0]
+            title = ITEM_RE.sub("", first_line).strip(" .:-\u2013\u2014")[:120]
+        sections.append(Section(item=key, title=title, text=body))
+    return sections
