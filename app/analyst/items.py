@@ -22,6 +22,10 @@ TENK_TITLES = {
 # "Item 1A." / "ITEM 7 -" / "Item 2.02" at the start of a line
 # [^\S\n] = any whitespace but a line break, Unicode spaces included (thin \u2009, en \u2002, no-break \u00a0...)
 ITEM_RE = re.compile(r"^[^\S\n]*item[^\S\n]+(\d{1,2}(?:\.\d{2})?[A-Ca-c]?)[^\S\n]*[.:\-\u2013\u2014]?", re.I | re.M)
+# Running page headers/footers such as "15 | PART I | Item 1A" or "PART II | Item 7 | 42"
+PAGE_FURNITURE_RE = re.compile(
+    r"^[ \t]*(?:\d{1,3}[ \t]*\|[ \t]*)?PART[ \t]+[IVX]+(?:[ \t]*\|[ \t]*Item[ \t]+\w+)?(?:[ \t]*\|[ \t]*\d{1,3})?[ \t]*$\n?",
+    re.I | re.M)
 UNICODE_SPACES = re.compile(r"[\u00a0\u2000-\u200b\u202f\u205f\u3000]")
 
 
@@ -43,6 +47,7 @@ def html_to_text(html: str) -> str:
     text = soup.get_text()
     text = UNICODE_SPACES.sub(" ", text)
     text = re.sub(r"[ \t]+", " ", text)
+    text = PAGE_FURNITURE_RE.sub(lambda m: "" if "|" in m.group(0) else m.group(0), text)
     text = re.sub(r"\n\s*\n+", "\n\n", text)
     return text.strip()
 

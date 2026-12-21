@@ -75,3 +75,17 @@ def test_unicode_spaces_in_item_headings():
     sections = split_items(html_to_text(html), "8-K")
     assert [s.item for s in sections] == ["5.07", "9.01"]
     assert sections[0].title.startswith("Submission of Matters")
+
+
+def test_evidence_expands_citation_ranges():
+    sources = {f"S{i}": {"id": f"S{i}"} for i in range(1, 13)}
+    out = compose("Both depend on scarce chips [S10\u2013S12, S1-S2; S6].", sources)
+    assert out["answer"] == "Both depend on scarce chips [S10, S11, S12, S1, S2, S6]."
+    assert [s["id"] for s in out["sources"]] == ["S10", "S11", "S12", "S1", "S2", "S6"]
+
+
+def test_page_footers_with_pipes_are_removed():
+    html = "<p>Item 1A. Risk Factors</p><p>" + "Risk text. " * 30 + "</p><p>15 | PART I | Item 1A</p><p>More risk.</p>"
+    text = html_to_text(html)
+    assert "PART I | Item 1A" not in text and "More risk." in text
+    assert "Item 1A. Risk Factors" in text

@@ -22,7 +22,7 @@ How to work:
 - Use search_filings to find evidence before answering. Search more than once when the question has parts,
   and narrow with tickers, forms, Items and dates when the question names them.
 - Every factual claim about a company must cite the passages it comes from, like [S3] or [S1, S4].
-  Cite only ids that a tool returned. Do not state company facts from memory.
+  Cite only ids that a tool returned, each one listed (write [S10, S11, S12], not ranges). Do not state company facts from memory.
 - If the filings don't answer the question, say what you searched and that you found nothing.
 - Be concise: lead with the answer, then the supporting points, each cited."""
 
