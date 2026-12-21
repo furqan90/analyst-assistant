@@ -58,3 +58,20 @@ def test_evidence_keeps_known_citations_only():
     assert [s["id"] for s in out["sources"]] == ["S2", "S1"]
     assert "S9" in out["warnings"][0]
     assert compose("No idea.", sources)["warnings"] == ["The answer cites no sources; treat it as unsupported."]
+
+
+def test_repeated_page_headers_continue_one_section():
+    """Microsoft repeats 'PART I / Item 1A' at the top of every page; the section must span all pages."""
+    html = (Path(__file__).parent / "fixtures" / "repeated_headers_10k.html").read_text()
+    sections = {s.item: s for s in split_items(html_to_text(html), "10-K")}
+    assert {"1A", "1B", "7", "7A"} <= set(sections)
+    assert all(f"Risk page {i}:" in sections["1A"].text for i in range(6))
+    assert all(f"MD&A page {i}:" in sections["7"].text for i in range(4))
+    assert "Revenue increased" not in sections["1A"].text
+
+
+def test_unicode_spaces_in_item_headings():
+    html = (Path(__file__).parent / "fixtures" / "thin_space_8k.html").read_text()
+    sections = split_items(html_to_text(html), "8-K")
+    assert [s.item for s in sections] == ["5.07", "9.01"]
+    assert sections[0].title.startswith("Submission of Matters")

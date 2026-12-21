@@ -20,7 +20,9 @@ TENK_TITLES = {
 }
 
 # "Item 1A." / "ITEM 7 -" / "Item 2.02" at the start of a line
-ITEM_RE = re.compile(r"^[ \t]*item[ \t\u00a0]+(\d{1,2}(?:\.\d{2})?[A-Ca-c]?)[ \t\u00a0]*[.:\-\u2013\u2014]?", re.I | re.M)
+# [^\S\n] = any whitespace but a line break, Unicode spaces included (thin \u2009, en \u2002, no-break \u00a0...)
+ITEM_RE = re.compile(r"^[^\S\n]*item[^\S\n]+(\d{1,2}(?:\.\d{2})?[A-Ca-c]?)[^\S\n]*[.:\-\u2013\u2014]?", re.I | re.M)
+UNICODE_SPACES = re.compile(r"[\u00a0\u2000-\u200b\u202f\u205f\u3000]")
 
 
 @dataclass
@@ -39,7 +41,7 @@ def html_to_text(html: str) -> str:
     for tag in soup.find_all(["p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"]):
         tag.insert_after("\n")
     text = soup.get_text()
-    text = text.replace("\u00a0", " ")
+    text = UNICODE_SPACES.sub(" ", text)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n\s*\n+", "\n\n", text)
     return text.strip()
@@ -47,12 +49,18 @@ def html_to_text(html: str) -> str:
 
 def split_items(text: str, form: str) -> list[Section]:
     """Split on Item headings. A heading's first match is usually the table of contents, so for each
-    Item keep the longest span between its heading and the next one."""
-    matches = list(ITEM_RE.finditer(text))
-    best: dict[str, tuple[int, int]] = {}
-    for m, nxt in zip(matches, matches[1:] + [None]):
+    Item keep the longest span between its heading and the next different Item's heading.
+
+    Consecutive headings of the same Item are one span: some filers (Microsoft) repeat "PART I / Item 1A" at the
+    top of every page, and each page must continue the section rather than start a new one."""
+    spans: list[tuple[str, int]] = []  # (item, start), with runs of the same item collapsed
+    for m in ITEM_RE.finditer(text):
         key = m.group(1).upper()
-        start, end = m.start(), (nxt.start() if nxt else len(text))
+        if not spans or spans[-1][0] != key:
+            spans.append((key, m.start()))
+    best: dict[str, tuple[int, int]] = {}
+    for (key, start), nxt in zip(spans, spans[1:] + [None]):
+        end = nxt[1] if nxt else len(text)
         if key not in best or end - start > best[key][1] - best[key][0]:
             best[key] = (start, end)
     sections = []
