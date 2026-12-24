@@ -1,6 +1,6 @@
 # Ingestion pipeline design: D2
 
-**Status:** built on the branch `claude/project-thread-nhobk0`, 24 December 2026, and not yet merged. `main` still uses the original pipeline.
+**Status:** built on the branch `claude/project-thread-nhobk0`, 24 December 2026, and waiting for review. All 50 companies are loaded in `filings-v2`: 5,490 chunks, each with a fingerprint and an embedding.
 
 **Decision:** our code splits each filing into Items and chunks, and stores each chunk as its own document. OpenSearch fingerprints, embeds, indexes, filters, searches and ranks those chunks.
 
@@ -198,7 +198,8 @@ Run on the same filing and 10 questions with `experiments/compare_embeddings.py`
 - Provenance refers to our cleaned text, not the original page layout. `source_sha256` ties it back to the original file.
 - Fixed in this build: table cells could run together, and the agent saw only the first 1,800 characters of a chunk.
 - An answer can be split across chunks. With 5 chunks, blending missed share repurchases and dividends because the dividend total was in a chunk outside the top 5. With about 20,000 characters it found both. The assistant uses 8 chunks (`TOP_K`).
-- Chevron's Item 7 comes out at only 647 characters, so its management discussion is probably missing. The original pipeline has the same gap.
+- Five companies (Intel, Citi, McDonald's, GE, Honeywell) have a missing or tiny Item 1, so their business descriptions can't be searched. The original pipeline has the same gap.
+- "Which companies..." questions can miss some. Asked which banks mention sanctions risk, the assistant named five but missed JPMorgan, whose passage is in the index.
 
 ## Still to decide
 
