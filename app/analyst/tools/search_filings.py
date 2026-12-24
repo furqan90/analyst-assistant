@@ -8,10 +8,7 @@ from typing import Any
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from ..embeddings import Embedder
 from ..store import SearchFilters, hybrid_search
-
-PASSAGE_CHARS = 1800
 
 
 @dataclass
@@ -36,6 +33,13 @@ class SourceRegistry:
             "item_title": hit.get("item_title"),
             "accession": hit.get("accession"),
             "url": hit.get("url"),
+            # Provenance: the exact passage, where it sits, and fingerprints to check it against later
+            "chunk_no": hit.get("chunk_no"),
+            "char_start": hit.get("char_start"),
+            "char_end": hit.get("char_end"),
+            "text": hit.get("text"),
+            "fingerprint": hit.get("fingerprint"),
+            "source_sha256": hit.get("source_sha256"),
         }
         return sid
 
@@ -58,21 +62,18 @@ def format_passages(hits: list[dict[str, Any]], registry: SourceRegistry) -> str
     for hit in hits:
         sid = registry.add(hit)
         item = f"Item {hit.get('item')}" + (f" ({hit['item_title']})" if hit.get("item_title") else "")
-        text = hit["text"] if len(hit["text"]) <= PASSAGE_CHARS else hit["text"][:PASSAGE_CHARS] + " [...]"
         blocks.append(f"[{sid}] {hit.get('company')} ({hit.get('ticker')}), {hit.get('form')} filed "
-                      f"{hit.get('filing_date')}, {item}\n{text}")
+                      f"{hit.get('filing_date')}, {item}\n{hit['text']}")
     return "\n\n---\n\n".join(blocks)
 
 
-def make_search_filings(os_client, embedder: Embedder, registry: SourceRegistry,
-                        sensitivity: list[str], k: int = 8) -> StructuredTool:
+def make_search_filings(os_client, registry: SourceRegistry, sensitivity: list[str], k: int = 8) -> StructuredTool:
     def search_filings(query: str, tickers: list[str] | None = None, forms: list[str] | None = None,
                        items: list[str] | None = None, date_from: str | None = None,
                        date_to: str | None = None) -> str:
         filters = SearchFilters(tickers=tickers or [], forms=forms or [], items=items or [],
                                 date_from=date_from, date_to=date_to, sensitivity=sensitivity)
-        vector = embedder.embed([query])[0]
-        return format_passages(hybrid_search(os_client, query, vector, filters, k), registry)
+        return format_passages(hybrid_search(os_client, query, filters, k), registry)
 
     return StructuredTool.from_function(
         func=search_filings,

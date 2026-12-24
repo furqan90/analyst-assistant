@@ -26,7 +26,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print(result["answer"], "\n")
     for src in result["sources"]:
-        print(f"[{src['id']}] {src['company']} {src['form']} {src['filing_date']}, Item {src['item']}: {src['url']}")
+        print(f"[{src['id']}] {src['company']} {src['form']} {src['filing_date']}, Item {src['item']}, "
+              f"characters {src['char_start']}-{src['char_end']}: {src['url']}")
     for warning in result["warnings"]:
         print(f"Warning: {warning}", file=sys.stderr)
     return 0

@@ -37,6 +37,7 @@ class Section:
     title: str
     text: str
     url: str | None = None  # set when the text came from somewhere other than the main document (an EX-13)
+    source_sha256: str | None = None  # likewise
 
 
 # Section titles as standalone heading lines, for 10-Ks laid out as annual reports (Citi, GE, Honeywell...):
@@ -107,6 +108,9 @@ def html_to_text(html: str) -> str:
         tag.decompose()  # inline XBRL header data
     for tag in soup.find_all(["p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"]):
         tag.insert_after("\n")
+    for cell in soup.find_all(["td", "th"]):
+        if not cell.find(["p", "div", "br", "li"]):  # those already separate it from the next cell
+            cell.insert_after(" ")
     text = soup.get_text()
     text = UNICODE_SPACES.sub(" ", text)
     text = re.sub(r"[ \t]+", " ", text)

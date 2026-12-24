@@ -1,6 +1,6 @@
 # Ingestion pipeline design: D2
 
-**Status:** proposed, 24 December 2026. Tried in `experiments/chunk_native.py`; the assistant still uses the original pipeline.
+**Status:** built on the branch `claude/project-thread-nhobk0`, 24 December 2026, and not yet merged. `main` still uses the original pipeline.
 
 **Decision:** our code splits each filing into Items and chunks, and stores each chunk as its own document. OpenSearch fingerprints, embeds, indexes, filters, searches and ranks those chunks.
 
@@ -69,8 +69,8 @@ The second limit decided it. An ingest pipeline cannot turn one document into ma
 | `ticker`, `company`, `cik`, `lei` | Company filters, and the link to ownership data later |
 | `form`, `accession`, `filing_date`, `report_date`, `url` | Which filing it came from |
 | `item`, `item_title` | Where in the filing it came from |
-| `char_start`, `char_end` | Position in the cleaned Item text (**new, to build**) |
-| `source_sha256` | Fingerprint of the original EDGAR file (**new, to build**) |
+| `char_start`, `char_end` | Position in the cleaned Item text (new) |
+| `source_sha256` | Fingerprint of the original EDGAR file (new) |
 | `fingerprint` | Fingerprint of the chunk text, added by OpenSearch |
 | `sensitivity`, `doc_type` | Access control, and room for analyst notes later |
 | `text` | The exact chunk text |
@@ -96,7 +96,7 @@ The keyword index catches exact terms such as names, form numbers and "NOPA". Th
 The field list, the pipeline and the reload behaviour below were checked on 3.10.1 (samples).
 
 ```json
-PUT _ingest/pipeline/filings-ingest
+PUT _ingest/pipeline/filings-fingerprint
 {
   "processors": [
     { "fingerprint": { "fields": ["text"], "target_field": "fingerprint", "hash_method": "SHA-256@2.16.0" } }
@@ -108,7 +108,7 @@ PUT _ingest/pipeline/filings-ingest
 PUT filings-v2
 {
   "settings": { "index": { "knn": true, "number_of_shards": 1, "number_of_replicas": 0,
-                           "default_pipeline": "filings-ingest" } },
+                           "default_pipeline": "filings-fingerprint" } },
   "mappings": { "properties": {
     "chunk_id": { "type": "keyword" },       "doc_type": { "type": "keyword" },
     "sensitivity": { "type": "keyword" },    "cik": { "type": "keyword" },
@@ -127,12 +127,12 @@ PUT filings-v2
 }
 ```
 
-The embedding model must be registered in OpenSearch first. Its connector stores the OpenAI key inside OpenSearch.
+The embedding model must be registered in OpenSearch first. Its connector stores the OpenAI key inside OpenSearch. `app/analyst/model.py` does both.
 
 ### Reloading filings
 
 - **Unchanged chunks are not embedded again.** Reloading the same chunks made no embedding calls, and changing one chunk made one call (samples).
-- **Leftover chunks must be deleted.** If a filing now produces fewer chunks, the old extras stay. After each filing, delete chunks with the same accession number whose IDs were not just loaded.
+- **Leftover chunks are deleted.** If a filing now produces fewer chunks, the old extras would stay. After each filing, we delete chunks with the same accession number whose IDs were not just loaded.
 - **New versions go into a new index.** The assistant reads through an alias, so we can switch, or switch back, without downtime.
 
 ## Native functions that matter most for results
@@ -179,8 +179,7 @@ Each gap is about one question. Keep blending as the default and make RRF a sett
 ## Known limits
 
 - Provenance refers to our cleaned text, not the original page layout. `source_sha256` ties it back to the original file.
-- `html_to_text` can run table cells together when a filing's HTML has no blocks inside its cells. Microsoft's tables were fine; how many filings are affected is unknown.
-- The agent currently sees only the first 1,800 characters of a chunk. D2 must pass the whole chunk.
+- Fixed in this build: table cells could run together, and the agent saw only the first 1,800 characters of a chunk.
 - An answer can be split across chunks. Blending missed share repurchases and dividends because the dividend total was in a chunk outside the top 5.
 
 ## Still to decide

@@ -15,6 +15,7 @@ Read README.md first. The design doc is linked there.
 
 ## Working on the code
 - Python package in `app/analyst`; tests in `app/tests` (`cd app && pip install -e ".[dev]" && pytest`).
+- OpenSearch does the fingerprints, embeddings and ranking; see `docs/ingestion-pipeline-d2.md` before changing `store.py`.
 - Item splitting (`items.py`) is the most fragile part on real 10-Ks: add a fixture to `tests/fixtures` for any
   filing it gets wrong before changing the regex.
 - Keep LEI as the shared key when later steps add AGE (ownership), Jena (ontology) and Mem0 (memory).

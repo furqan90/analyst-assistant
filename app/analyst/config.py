@@ -1,5 +1,6 @@
 """All settings come from the environment (.env in Docker Compose)."""
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -12,16 +13,17 @@ class Settings(BaseSettings):
     opensearch_user: str = "admin"
     opensearch_password: str = ""
     opensearch_verify_certs: bool = False  # the dev image ships a self-signed certificate
-    filings_index: str = "filings"
-    search_pipeline: str = "filings-hybrid"
+    filings_index: str = "filings-v2"    # where ingestion writes
+    filings_alias: str = "filings-live"  # what the agent searches; `analyst.ingest --switch` points it at filings_index
+    ingest_pipeline: str = "filings-fingerprint"
+    search_pipeline: str = "filings-v2"  # prefix: filings-v2-blend and filings-v2-rrf
 
     # OpenAI
     openai_api_key: str = ""
     openai_model: str = "gpt-6-luna"
     embedding_model: str = "text-embedding-3-small"
     embedding_dims: int = 1536
-    # "openai" for real use; "hash" is an offline stand-in for tests (no meaning, just stable vectors)
-    embedding_provider: str = "openai"
+    embeddings_url: str = "https://api.openai.com/v1/embeddings"  # called by OpenSearch, not by this code
 
     # SEC EDGAR: the SEC asks every client to identify itself with a name and an email
     sec_user_agent: str = ""
@@ -32,7 +34,8 @@ class Settings(BaseSettings):
     tenk_items: str = "1,1A,1C,3,7,7A"
 
     # Search
-    hybrid_weights: tuple[float, float] = (0.3, 0.7)  # keyword, vector
+    ranking: Literal["blend", "rrf"] = "blend"  # blend scores by weight, or reciprocal rank fusion
+    hybrid_weights: tuple[float, float] = (0.3, 0.7)  # keyword, vector (blend only)
     top_k: int = 8
 
 
