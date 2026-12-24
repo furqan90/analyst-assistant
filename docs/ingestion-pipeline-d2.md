@@ -149,6 +149,18 @@ In order of expected value for this data. Only the first three have evidence on 
 | **Reranking model** | Re-reads the top results against the question | Not tested. Needs another model and more memory |
 | **Search Relevance plugin** | Compares ranking settings on a fixed question set | Installed in our image, not tested |
 
+### Document-level security and vector search
+
+Document-level security always hides restricted documents, but it does not always filter **before** the vector search. Tested on 3.10.1 with 5,000 restricted vectors close to the question and 200 public ones further away, asking for 10 results as a public-only user (Lucene and Faiss gave the same counts):
+
+| Search | Results returned | Restricted results |
+| --- | --- | --- |
+| Vector search only, no filter in the query | 0 | 0 |
+| Vector search with a `sensitivity` filter inside it | 10 | 0 |
+| Hybrid search, no filter in the query | 10 | 0 |
+
+So keep both: the security rule as the guarantee, and a `sensitivity` filter in every query so results are not lost. This test used plain vector fields, not the `semantic` field.
+
 ### Blending against RRF
 
 | 10 questions, real filing | Blending, 30% keyword and 70% vector | RRF |
