@@ -171,6 +171,22 @@ So keep both: the security rule as the guarantee, and a `sensitivity` filter in 
 
 Each gap is about one question. Keep blending as the default and make RRF a setting, then decide on a larger question set across all 50 companies.
 
+### OpenAI against a Hugging Face model
+
+Run on the same filing and 10 questions with `experiments/compare_embeddings.py`, using default blending. The Hugging Face model is `multi-qa-mpnet-base-dot-v1`, which OpenSearch runs itself and which reads at most 512 tokens.
+
+| Model and chunk size | Evidence first | In the top 5 | In 20,000 characters of results | Load time | Meaning search, median |
+| --- | --- | --- | --- | --- | --- |
+| OpenAI, 4,000 | 7 | 10 | 10 | 2.8 s | 405 ms |
+| OpenAI, 1,000 | 5 | 9 | 10 | 20.0 s | 317 ms |
+| Hugging Face, 4,000 | 6 | 9 | 9 | 17.2 s | 266 ms |
+| Hugging Face, 1,000 | 4 | 9 | 10 | 37.7 s | 110 ms |
+
+- **Decision: keep OpenAI with 4,000-character chunks.** It ranked best, but the gaps are one to three questions.
+- **All four answered every question**, given about 20,000 characters of passages each.
+- **"First" and "top 5" favour large chunks**, because each one holds more text. With the same amount of text, small chunks did as well.
+- **Hugging Face with 1,000-character chunks is a workable local option.** With 4,000, meaning search alone missed the employee count, probably because the end of the chunk was cut off. Keyword search brought it back.
+
 ### Tried and left out
 
 - **Semantic highlighter:** marked the expected evidence for 3 of 10 questions, took about 15 seconds each, and crashed on one passage.
@@ -180,10 +196,11 @@ Each gap is about one question. Keep blending as the default and make RRF a sett
 
 - Provenance refers to our cleaned text, not the original page layout. `source_sha256` ties it back to the original file.
 - Fixed in this build: table cells could run together, and the agent saw only the first 1,800 characters of a chunk.
-- An answer can be split across chunks. Blending missed share repurchases and dividends because the dividend total was in a chunk outside the top 5.
+- An answer can be split across chunks. With 5 chunks, blending missed share repurchases and dividends because the dividend total was in a chunk outside the top 5. With about 20,000 characters it found both. The assistant uses 8 chunks (`TOP_K`).
+- Chevron's Item 7 comes out at only 647 characters, so its management discussion is probably missing. The original pipeline has the same gap.
 
 ## Still to decide
 
 1. Blending or RRF, using a larger question set.
-2. Chunk size. 4,000 characters is inherited, not tuned.
+2. Chunk size. On one filing, 1,000 characters was not better than 4,000. Other sizes are untested.
 3. Whether a reranking model is worth its memory and time.
