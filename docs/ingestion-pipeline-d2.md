@@ -173,7 +173,7 @@ Each gap is about one question. Keep blending as the default and make RRF a sett
 
 ### OpenAI against a Hugging Face model
 
-Run on the same filing and 10 questions with `experiments/compare_embeddings.py`, using default blending. The Hugging Face model is `multi-qa-mpnet-base-dot-v1`, which OpenSearch runs itself and which reads at most 512 tokens.
+Run on the same filing and 10 questions with `experiments/compare_embeddings.py`, using default blending. The Hugging Face model is `multi-qa-mpnet-base-dot-v1`, which OpenSearch runs itself. Its settings say 512 tokens, but its tokenizer cuts at 250, and we confirmed that OpenSearch's copy does the same (`experiments/measure_cutoff.py`).
 
 | Model and chunk size | Evidence first | In the top 5 | In 20,000 characters of results | Load time | Meaning search, median |
 | --- | --- | --- | --- | --- | --- |
@@ -185,7 +185,8 @@ Run on the same filing and 10 questions with `experiments/compare_embeddings.py`
 - **Decision: keep OpenAI with 4,000-character chunks.** It ranked best, but the gaps are one to three questions.
 - **All four answered every question**, given about 20,000 characters of passages each.
 - **"First" and "top 5" favour large chunks**, because each one holds more text. With the same amount of text, small chunks did as well.
-- **Hugging Face with 1,000-character chunks is a workable local option.** With 4,000, meaning search alone missed the employee count, probably because the end of the chunk was cut off. Keyword search brought it back.
+- **Hugging Face with 1,000-character chunks is a workable local option.** With 4,000, the model read only 43% of the text: 59 of 68 chunks were cut, after about 1,400 characters. The employee count sat past the cut, so meaning search missed it, and keyword search brought it back. With 1,000, 1 of 239 chunks was cut.
+- **A local model needs more memory than we give OpenSearch.** With the 1 GB heap, OpenSearch refused some calls while the model was loaded.
 
 ### Tried and left out
 

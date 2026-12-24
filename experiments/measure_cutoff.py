@@ -15,7 +15,7 @@ from compare_embeddings import HF, OUT, SIZES
 from analyst.model import _call, find_model
 from analyst.store import client
 
-BATCH = 16
+BATCH = 4  # small, because a 1 GB heap refused bigger batches
 
 
 def embed(c, model_id: str, texts: list[str]) -> list[list[float]]:

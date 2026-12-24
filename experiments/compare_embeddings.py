@@ -2,7 +2,7 @@
 
 Two models x two chunk sizes, so the effect of the model isn't confused with the effect of the chunk size:
   OpenAI text-embedding-3-small            called by OpenSearch over the internet
-  multi-qa-mpnet-base-dot-v1 (HF)          run by OpenSearch itself; reads at most 512 tokens, so it cuts long chunks
+  multi-qa-mpnet-base-dot-v1 (HF)          run by OpenSearch itself; reads only the first 250 tokens of a chunk
 
     docker compose run --rm -v "${PWD}/experiments:/experiments" ingest python /experiments/compare_embeddings.py
     ... compare_embeddings.py --cleanup    # delete everything named cmp-emb-* and the Hugging Face model
