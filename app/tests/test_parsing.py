@@ -273,3 +273,20 @@ def test_subsection_titles_between_running_headers_do_not_end_section():
     md_a = secs["7"].text
     assert "People text." in md_a and "Looking Forward text." in md_a and "Audit text." not in md_a
     assert "9B" not in secs
+
+
+def test_page_headers_with_a_contents_link_are_titles():
+    """Chevron: Item 7 only points to the 'Financial Table of Contents', and each MD&A page header reads
+    'Management's Discussion and Analysis ... Financial Table of Contents' on one line."""
+    from analyst.ingest import filing_sections
+
+    class NoEdgar:
+        def exhibit(self, *a):
+            raise AssertionError("should not fetch EX-13")
+
+    filing = Filing(93410, "CVX", "Chevron", "10-K", "0000093410-26-000078", "2026-02-24", "", "cvx.htm")
+    html = (FIX / "title_with_contents_link_10k.html").read_text()
+    md_a = {s.item: s for s in filing_sections(NoEdgar(), filing, html)}["7"].text
+    assert all(f"MD&A page {i}:" in md_a for i in range(5))
+    assert "Quarterly Results" in md_a
+    assert "Management is responsible" not in md_a and "We audited" not in md_a
