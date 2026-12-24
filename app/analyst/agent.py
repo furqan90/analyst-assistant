@@ -11,7 +11,6 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from . import tracing
 from .config import settings
-from .embeddings import get_embedder
 from .evidence import compose
 from .store import client
 from .tools.search_filings import SourceRegistry, make_search_filings
@@ -43,11 +42,10 @@ def build_graph(llm, tools):
 
 
 class AnalystAgent:
-    def __init__(self, llm=None, os_client=None, embedder=None):
+    def __init__(self, llm=None, os_client=None):
         s = settings()
         self.llm = llm or ChatOpenAI(model=s.openai_model, api_key=s.openai_api_key or None)
         self.os_client = os_client or client()
-        self.embedder = embedder or get_embedder()
 
     def ask(self, question: str, analyst_id: str = "anonymous", sensitivity: list[str] | None = None,
             session_id: str | None = None) -> dict[str, Any]:
@@ -57,7 +55,7 @@ class AnalystAgent:
     @tracing.trace_agent(name="analyst-assistant", tags=["step-1"])
     def _ask(self, question: str, sensitivity: list[str]) -> dict[str, Any]:
         registry = SourceRegistry()
-        tools = [make_search_filings(self.os_client, self.embedder, registry, sensitivity, settings().top_k)]
+        tools = [make_search_filings(self.os_client, registry, sensitivity, settings().top_k)]
         graph = build_graph(self.llm, tools)
         messages = [SystemMessage(SYSTEM_PROMPT.format(today=dt.date.today().isoformat())), HumanMessage(question)]
         result = graph.invoke({"messages": messages},

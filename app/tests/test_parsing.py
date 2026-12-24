@@ -1,7 +1,7 @@
 import datetime as dt
 from pathlib import Path
 
-from analyst.chunking import chunk_text
+from analyst.chunking import chunk_spans, chunk_text
 from analyst.edgar import Filing, pick_filings
 from analyst.evidence import compose
 from analyst.ingest import filing_docs
@@ -32,6 +32,22 @@ def test_chunks_respect_size_and_overlap():
     assert len(chunks) > 5
     assert all(len(c) <= 2000 + 200 for c in chunks)
     assert chunks[1].split()[0] != "Paragraph"  # starts with overlap from the previous chunk
+
+
+def test_chunk_spans_are_exact_and_cover_the_text():
+    text = "Heading\n\n" + "\n\n".join(f"Paragraph {i} " + "word " * 150 for i in range(20)) + "\n\n" + "x" * 5000 + "\n\nEnd."
+    spans = chunk_spans(text, max_chars=2000, overlap_chars=200)
+    assert spans[0][0] == 0 and spans[-1][1] == len(text)
+    assert all(text[a:b] == text[a:b].strip() for a, b in spans)
+    assert all(not text[end:start].strip() for (_, end), (start, _) in zip(spans, spans[1:]))  # no text lost
+    assert chunk_spans("  \n\n ") == []
+
+
+def test_table_cells_do_not_run_together():
+    bare = "<table><tr><td>Revenue</td><td>$245,122</td><td>211,915</td></tr></table>"
+    assert html_to_text(bare).split() == ["Revenue", "$245,122", "211,915"]
+    wrapped = "<table><tr><td><div>Revenue</div></td><td><div>$245,122</div></td></tr></table>"
+    assert html_to_text(wrapped) == "Revenue\n$245,122"
 
 
 def test_filing_docs_filters_items_and_builds_citable_metadata():
@@ -257,3 +273,20 @@ def test_subsection_titles_between_running_headers_do_not_end_section():
     md_a = secs["7"].text
     assert "People text." in md_a and "Looking Forward text." in md_a and "Audit text." not in md_a
     assert "9B" not in secs
+
+
+def test_page_headers_with_a_contents_link_are_titles():
+    """Chevron: Item 7 only points to the 'Financial Table of Contents', and each MD&A page header reads
+    'Management's Discussion and Analysis ... Financial Table of Contents' on one line."""
+    from analyst.ingest import filing_sections
+
+    class NoEdgar:
+        def exhibit(self, *a):
+            raise AssertionError("should not fetch EX-13")
+
+    filing = Filing(93410, "CVX", "Chevron", "10-K", "0000093410-26-000078", "2026-02-24", "", "cvx.htm")
+    html = (FIX / "title_with_contents_link_10k.html").read_text()
+    md_a = {s.item: s for s in filing_sections(NoEdgar(), filing, html)}["7"].text
+    assert all(f"MD&A page {i}:" in md_a for i in range(5))
+    assert "Quarterly Results" in md_a
+    assert "Management is responsible" not in md_a and "We audited" not in md_a

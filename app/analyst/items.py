@@ -37,6 +37,7 @@ class Section:
     title: str
     text: str
     url: str | None = None  # set when the text came from somewhere other than the main document (an EX-13)
+    source_sha256: str | None = None  # likewise
 
 
 # Section titles as standalone heading lines, for 10-Ks laid out as annual reports (Citi, GE, Honeywell...):
@@ -63,6 +64,7 @@ TITLE_PATTERNS: list[tuple[str | None, str]] = [
     (None, r"forward[- ]looking statements"),
     (None, r"(?:report of )?independent registered public accounting firm.*"),
     (None, rf"management{_APOS}s (?:annual )?report on internal control.*"),
+    (None, rf"management{_APOS}s responsibility for financial statements"),
     (None, r"notes to (?:the )?consolidated financial statements"),
     (None, r"supervision and regulation"),
     (None, r"glossary(?: of terms)?"),
@@ -85,7 +87,8 @@ def _wrapping(pat: str) -> str:
 TITLE_RE = re.compile(
     r"^[^\S\n]*(?:item[^\S\n]*)?(?:\d{1,2}[A-C]?[.:]?[^\S\n]*)?(?:"
     + "|".join(f"(?P<t{i}>{_wrapping(pat)})" for i, (_, pat) in enumerate(TITLE_PATTERNS))
-    + r")[^\S\n]*[.:]?[^\S\n]*$",
+    # Chevron's page headers put a link back to the contents on the same line as the title
+    + r")[^\S\n]*[.:]?[^\S\n]*(?:Financial Table of Contents[^\S\n]*)?$",
     re.I | re.M,
 )
 # Run-in headings (GE): an upper-case title ending in a full stop, at the start of a paragraph that continues on
@@ -107,6 +110,9 @@ def html_to_text(html: str) -> str:
         tag.decompose()  # inline XBRL header data
     for tag in soup.find_all(["p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"]):
         tag.insert_after("\n")
+    for cell in soup.find_all(["td", "th"]):
+        if not cell.find(["p", "div", "br", "li"]):  # those already separate it from the next cell
+            cell.insert_after(" ")
     text = soup.get_text()
     text = UNICODE_SPACES.sub(" ", text)
     text = re.sub(r"[ \t]+", " ", text)

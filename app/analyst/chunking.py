@@ -1,24 +1,37 @@
-"""Split a section into overlapping chunks on paragraph boundaries."""
+"""Split a section into overlapping chunks on paragraph boundaries, keeping each chunk's position."""
 from __future__ import annotations
+
+import re
+
+
+def chunk_spans(text: str, max_chars: int = 4000, overlap_chars: int = 400) -> list[tuple[int, int]]:
+    """(start, end) of each chunk. `text[start:end]` is the chunk, word for word."""
+    spans: list[tuple[int, int]] = []
+    current: tuple[int, int] | None = None
+    for block in re.finditer(r"(?:(?!\n\n).)+", text, re.S):
+        body = block.group()
+        start = block.start() + len(body) - len(body.lstrip())
+        end = block.start() + len(body.rstrip())
+        if start >= end:
+            continue
+        while end - start > max_chars:  # one very long paragraph: hard split
+            if current:
+                spans.append(current)
+                current = None
+            spans.append((start, start + max_chars))
+            start += max_chars - overlap_chars
+        if current and end - current[0] > max_chars:
+            spans.append(current)
+            if overlap_chars:  # start the overlap on a whole word
+                tail = max(current[0], current[1] - overlap_chars)
+                start = text.find(" ", tail, current[1]) + 1 or tail
+            current = (start, end)
+        else:
+            current = (current[0] if current else start, end)
+    if current:
+        spans.append(current)
+    return spans
 
 
 def chunk_text(text: str, max_chars: int = 4000, overlap_chars: int = 400) -> list[str]:
-    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
-    chunks: list[str] = []
-    current = ""
-    for para in paragraphs:
-        while len(para) > max_chars:  # one very long paragraph: hard split
-            head, para = para[:max_chars], para[max_chars - overlap_chars:]
-            if current:
-                chunks.append(current)
-                current = ""
-            chunks.append(head)
-        if current and len(current) + len(para) + 2 > max_chars:
-            chunks.append(current)
-            tail = current[-overlap_chars:]
-            current = tail[tail.find(" ") + 1:] + "\n\n" + para if overlap_chars else para
-        else:
-            current = f"{current}\n\n{para}" if current else para
-    if current:
-        chunks.append(current)
-    return chunks
+    return [text[start:end] for start, end in chunk_spans(text, max_chars, overlap_chars)]

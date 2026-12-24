@@ -2,21 +2,24 @@
 
     python -m analyst.ingest                 # every company in the seed file
     python -m analyst.ingest --tickers MSFT AAPL
+    python -m analyst.ingest --update-key    # after changing OPENAI_API_KEY: give OpenSearch the new one
+    python -m analyst.ingest --switch        # after a full load into a new FILINGS_INDEX: make the agent use it
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import logging
 import sys
 
-from .chunking import chunk_text
+from .chunking import chunk_spans
 from .config import settings
 from .edgar import EdgarClient, Filing, pick_filings
-from .embeddings import get_embedder
 from .items import (html_to_text, merge_sections, needs_exhibit_13, split_by_titles, split_items, split_tenk,
                     stub_items)
-from .store import bulk_index, client, ensure_index
+from .model import ensure_model, update_key
+from .store import client, ensure_index, index_filing, switch_alias
 
 log = logging.getLogger("analyst.ingest")
 
@@ -26,6 +29,10 @@ def read_seed(path: str) -> dict[str, int | None]:
     with open(path, newline="") as f:
         return {row["ticker"].strip().upper(): (int(row["cik"]) if (row.get("cik") or "").strip() else None)
                 for row in csv.DictReader(f) if (row.get("ticker") or "").strip()}
+
+
+def sha256(document: str) -> str:
+    return hashlib.sha256(document.encode("utf-8")).hexdigest()
 
 
 def filing_sections(edgar: EdgarClient, filing: Filing, html: str) -> list:
@@ -50,7 +57,7 @@ def filing_sections(edgar: EdgarClient, filing: Filing, html: str) -> list:
             url, ex_html = found
             ex_sections = split_by_titles(html_to_text(ex_html), extra)
             for sec in ex_sections:
-                sec.url = url
+                sec.url, sec.source_sha256 = url, sha256(ex_html)
             log.info("%s %s: using Annual Report exhibit for %s", filing.ticker, filing.accession,
                      [s.item for s in ex_sections])
             sections = merge_sections(sections, ex_sections)
@@ -58,14 +65,15 @@ def filing_sections(edgar: EdgarClient, filing: Filing, html: str) -> list:
 
 
 def filing_docs(filing: Filing, html: str | None, tenk_items: set[str], sections: list | None = None) -> list[dict]:
-    """One OpenSearch document per chunk, without embeddings yet."""
+    """One OpenSearch document per chunk. OpenSearch adds the fingerprint and the embedding."""
     if sections is None:
         sections = split_tenk(html_to_text(html)) if filing.form == "10-K" else split_items(html_to_text(html), filing.form)
     if filing.form == "10-K":
         sections = [s for s in sections if s.item in tenk_items]
+    source_sha256 = sha256(html) if html is not None else None
     docs = []
     for section in sections:
-        for n, chunk in enumerate(chunk_text(section.text)):
+        for n, (start, end) in enumerate(chunk_spans(section.text)):
             docs.append({
                 "chunk_id": f"{filing.accession}:{section.item}:{n}",
                 "doc_type": "filing",
@@ -80,8 +88,11 @@ def filing_docs(filing: Filing, html: str | None, tenk_items: set[str], sections
                 "item": section.item,
                 "item_title": section.title,
                 "chunk_no": n,
+                "char_start": start,
+                "char_end": end,
+                "source_sha256": section.source_sha256 or source_sha256,
                 "url": section.url or filing.url,
-                "text": chunk,
+                "text": section.text[start:end],
             })
     return docs
 
@@ -89,16 +100,25 @@ def filing_docs(filing: Filing, html: str | None, tenk_items: set[str], sections
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tickers", nargs="*", help="only these tickers (default: the seed file)")
+    parser.add_argument("--switch", action="store_true", help="point the agent at FILINGS_INDEX and stop")
+    parser.add_argument("--update-key", action="store_true", help="give OpenSearch the current OPENAI_API_KEY and stop")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     s = settings()
+    os_client = client()
+    if args.switch:
+        switch_alias(os_client)
+        log.info("%s now points at %s", s.filings_alias, s.filings_index)
+        return 0
+    if args.update_key:
+        update_key(os_client)
+        log.info("OpenSearch now uses the current OPENAI_API_KEY")
+        return 0
     seed = read_seed(s.seed_file)
     tickers = [t.upper() for t in args.tickers] if args.tickers else list(seed)
     edgar = EdgarClient(s.sec_user_agent, s.cache_dir)
-    embedder = get_embedder()
-    os_client = client()
-    ensure_index(os_client, embedder.dims)
+    ensure_index(os_client, ensure_model(os_client))
     tenk_items = {i.strip().upper() for i in s.tenk_items.split(",")}
 
     known = edgar.ticker_map()
@@ -112,14 +132,12 @@ def main(argv: list[str] | None = None) -> int:
         try:
             chosen = pick_filings(edgar.filings(cik, ticker, {"10-K", "8-K"}), s.eightk_days, s.eightk_max)
             for filing in chosen:
-                sections = filing_sections(edgar, filing, edgar.document(filing))
-                docs = filing_docs(filing, None, tenk_items, sections)
+                html = edgar.document(filing)
+                docs = filing_docs(filing, html, tenk_items, filing_sections(edgar, filing, html))
                 if not docs:
                     log.warning("%s %s %s: no Items found", ticker, filing.form, filing.accession)
                     continue
-                for doc, vec in zip(docs, embedder.embed([d["text"] for d in docs])):
-                    doc["embedding"] = vec
-                total += bulk_index(os_client, docs)
+                total += index_filing(os_client, docs)
                 log.info("%s %s %s: %d chunks", ticker, filing.form, filing.filing_date, len(docs))
         except Exception:  # keep going: one bad filing shouldn't stop the run
             log.exception("%s: failed", ticker)
