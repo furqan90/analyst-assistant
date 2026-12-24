@@ -48,7 +48,7 @@ OpenSearch can chunk text by itself. We chose not to use that because of the sha
 - **It is large, noisy HTML.** Microsoft's 10-K is 8.6 million characters of HTML and about 377,000 characters of text. Loaded as raw HTML, about 10 of its 105 chunks were mostly hidden XBRL data.
 - **Its meaning depends on the Item.** "Risk" in Item 1A (Risk Factors) is not the same evidence as "risk" in Item 7A (Market Risk). Analysts also cite by Item.
 - **Companies lay Items out differently.** Some repeat the Item on every page, some use only section titles, and some point to an exhibit. We found no built-in OpenSearch function that recognises Items.
-- **Items vary widely in length.** In Microsoft's filing, Item 3 is about 200 characters and Item 1A about 81,000. Long Items must be chunked; short ones should stay whole.
+- **Items vary widely in length.** Legal Proceedings (Item 3) can be a short pointer to a note, while Risk Factors (Item 1A) runs for many pages. Long Items must be chunked; short ones should stay whole.
 
 ### What native chunking offers, and where it stops
 
